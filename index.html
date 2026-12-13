@@ -100,6 +100,8 @@
   .type-pill.photo{ background:rgba(212,162,76,0.18); color:var(--gold); }
   .type-pill.hot_or_not{ background:rgba(127,174,111,0.18); color:var(--good); }
   .type-pill.top5{ background:rgba(122,143,209,0.18); color:#7a8fd1; }
+  .type-pill.fantasy{ background:rgba(201,110,199,0.18); color:#c96ec7; }
+  #fantasyBtn{margin-top:12px;width:100%;max-width:340px;padding:12px;border-radius:14px;border:1px dashed #c96ec7;background:transparent;color:#c96ec7;font-size:0.9rem;font-weight:700;}
 
   .cardface .cardtext{
     font-size:1.15rem;
@@ -337,6 +339,7 @@
       <div id="cardface" class="cardface empty">Tap Draw to pull a card</div>
       <button id="drawBtn">Draw</button>
       <button id="completeBtn" style="display:none;">Mark Complete</button>
+      <button id="fantasyBtn" style="display:none;"></button>
       <div id="partnerBox" class="partner-box" style="display:none;"></div>
     </div>
   </section>
@@ -765,12 +768,38 @@ async function completeCard(){
   renderDraw();
 }
 
+// ============ WRITE A FANTASY ============
+// Optional card a player can choose instead of (or in place of) their draw.
+// Any card it replaces goes back into the pool as if it was never drawn.
+const FANTASY_POINTS = 25;
+function fantasyText(){ return `Write out a fantasy and share it with ${otherPlayer()}.`; }
+
+async function chooseFantasy(){
+  const p = players[currentPlayer] || {};
+  if(p.active_type === "fantasy") return;
+  if(p.active_type && !confirm(`Swap your ${typeLabel(p.active_type)} for "Write a fantasy"? Your current card goes back in the pool.`)) return;
+  const btn = document.getElementById("fantasyBtn");
+  btn.disabled = true;
+  if(p.active_type === "dare" && p.active_card_id){
+    await supabaseClient.from("drawn_dares").delete().eq("player_name", currentPlayer).eq("dare_id", p.active_card_id);
+  } else if(p.active_type === "photo" && p.active_card_id){
+    await supabaseClient.from("drawn_photo_prompts").delete().eq("player_name", currentPlayer).eq("prompt_id", p.active_card_id);
+  }
+  const row = {active_type:"fantasy", active_card_id:null, active_text:fantasyText(),
+    active_points:FANTASY_POINTS, card_drawn_at:new Date().toISOString()};
+  await supabaseClient.from("players").update(row).eq("name", currentPlayer);
+  players[currentPlayer] = {...p, ...row};
+  btn.disabled = false;
+  renderDraw();
+}
+
 // ============ RENDER ============
 function renderDraw(){
   const p = players[currentPlayer] || {};
   const face = document.getElementById("cardface");
   const drawBtn = document.getElementById("drawBtn");
   const completeBtn = document.getElementById("completeBtn");
+  const fantasyBtn = document.getElementById("fantasyBtn");
 
   if(p.active_type){
     const label = typeLabel(p.active_type);
@@ -780,12 +809,16 @@ function renderDraw(){
       <div class="points">${p.active_points} pts</div>`;
     drawBtn.style.display = "none";
     completeBtn.style.display = "block";
+    fantasyBtn.style.display = p.active_type === "fantasy" ? "none" : "block";
+    fantasyBtn.textContent = `✍️ Swap for "Write a fantasy" (${FANTASY_POINTS} pts)`;
   } else {
     face.className = "cardface empty";
     face.textContent = "Tap Draw to pull a card";
     drawBtn.style.display = "block";
     drawBtn.disabled = false;
     completeBtn.style.display = "none";
+    fantasyBtn.style.display = "block";
+    fantasyBtn.textContent = `✍️ Or write a fantasy (${FANTASY_POINTS} pts)`;
   }
 
   const other = players[otherPlayer()] || {};
@@ -804,6 +837,7 @@ function renderDraw(){
 function typeLabel(type){
   if(type === "hot_or_not") return "Hot or Not";
   if(type === "top5") return "Top 5";
+  if(type === "fantasy") return "Fantasy";
   if(type === "photo") return "Photo Prompt";
   return "Dare";
 }
@@ -932,7 +966,7 @@ async function renderScores(){
   const {data: hist} = await supabaseClient.from("history").select("*").order("completed_at",{ascending:false}).limit(20);
   const list = document.getElementById("historyList");
   list.innerHTML = (hist||[]).map(h=>{
-    const label = h.type === "hot_or_not" ? "Hot or Not" : h.type === "top5" ? "Top 5" : h.type === "photo" ? "Photo" : "Dare";
+    const label = h.type === "hot_or_not" ? "Hot or Not" : h.type === "top5" ? "Top 5" : h.type === "fantasy" ? "Fantasy" : h.type === "photo" ? "Photo" : "Dare";
     return `<div class="history-item">
       <div><div class="htype">${label} · ${h.player_name}</div>${escapeHtml(h.text||"")}</div>
       <div style="color:var(--gold);font-weight:700;">+${h.points}</div>
@@ -1231,6 +1265,7 @@ document.querySelectorAll("#playerBar button").forEach(b=>{
 
 document.getElementById("drawBtn").addEventListener("click", drawCard);
 document.getElementById("completeBtn").addEventListener("click", completeCard);
+document.getElementById("fantasyBtn").addEventListener("click", chooseFantasy);
 
 // ============ ADMIN ============
 document.getElementById("gearBtn").addEventListener("click", ()=>{
